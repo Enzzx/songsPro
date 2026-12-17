@@ -1,0 +1,338 @@
+/* Bloqueador de popups do site (anúncios, promoções e sincronização) */
+.sh-blocked-popup,
+html[data-sh-block-popups="true"] #promo,
+html[data-sh-block-popups="true"] #showroom_header,
+html[data-sh-block-popups="true"] #showroom_footer,
+html[data-sh-block-popups="true"] #showroom[data-ad-status],
+html[data-sh-block-popups="true"] ins.adsbygoogle,
+html[data-sh-block-popups="true"] iframe[src*="doubleclick"],
+html[data-sh-block-popups="true"] iframe[src*="googlesyndication"],
+html[data-sh-block-popups="true"] iframe[src*="adservice"],
+html[data-sh-block-popups="true"] [id^="google_ads_iframe"],
+html[data-sh-block-popups="true"] [data-google-query-id] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/*
+ * Só neutraliza o desfoque/bloqueio de cliques quando algum popup realmente
+ * foi removido. Sem popup bloqueado, a cifra e o painel permanecem exatamente
+ * como o Songsterr os renderiza.
+ */
+html[data-sh-popup-blocked="true"] [class*="tabBlurOverlay" i],
+html[data-sh-popup-blocked="true"] [class*="controlsBlurOverlay" i],
+html[data-sh-popup-blocked="true"] [class*="controlsBlocker" i] {
+  backdrop-filter: none !important;
+  filter: none !important;
+  background: transparent !important;
+  pointer-events: none !important;
+}
+
+/*
+ * O site esconde o cursor da cifra (visibility: hidden inline nos
+ * <use href="#cursor-playhead-*">) enquanto o aviso de sincronização está
+ * aberto. Como a extensão remove esse aviso, o compasso atual precisa voltar
+ * a ficar visível para continuar acompanhando as notas. A regra só é ativada
+ * quando um popup modal foi de fato bloqueado.
+ */
+html[data-sh-popup-blocked="true"] #tablature use.sh-playhead-active {
+  visibility: visible !important;
+}
+
+/* Indicadores discretos para botões nativos substituídos 1 para 1 */
+[data-sh-replaced][data-sh-active="true"] {
+  box-shadow: inset 0 -2px 0 #3b82f6 !important;
+}
+
+[data-sh-replaced][data-sh-loop-partial="true"] {
+  box-shadow: inset 0 -2px 0 #f59e0b !important;
+}
+
+[data-sh-replaced][data-sh-popover-open="true"] {
+  outline: 2px solid #3b82f6 !important;
+  outline-offset: -2px !important;
+}
+
+[data-sh-replaced="download"][data-sh-busy="true"] {
+  opacity: 0.65 !important;
+  cursor: wait !important;
+  box-shadow: inset 0 -2px 0 #3b82f6 !important;
+}
+
+[data-sh-replaced="download"][data-sh-download-ok="true"] {
+  box-shadow: inset 0 -2px 0 #22c55e !important;
+}
+
+[data-sh-replaced="download"][data-sh-download-error="true"] {
+  box-shadow: inset 0 -2px 0 #ef4444 !important;
+}
+
+#sh-export-toast {
+  --sh-bg: rgba(24, 24, 27, 0.96);
+  --sh-border: rgba(255, 255, 255, 0.14);
+  --sh-text: #f4f4f5;
+  --sh-radius: 10px;
+  --sh-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --sh-blur: blur(12px);
+  --sh-font: system-ui, -apple-system, sans-serif;
+
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2147483620;
+  max-width: 340px;
+  padding: 9px 13px;
+  border-radius: var(--sh-radius);
+  background: var(--sh-bg);
+  border: 1px solid var(--sh-border);
+  box-shadow: var(--sh-shadow);
+  backdrop-filter: var(--sh-blur);
+  color: var(--sh-text);
+  font-family: var(--sh-font);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+#sh-export-toast[data-tone="success"] {
+  border-color: rgba(34, 197, 94, 0.65);
+}
+
+#sh-export-toast[data-tone="error"] {
+  border-color: rgba(239, 68, 68, 0.7);
+}
+
+/* Popover ancorado para controles multi-ação (Loop A/B e Velocidade) */
+#sh-control-popover {
+  --sh-bg: rgba(24, 24, 27, 0.96);
+  --sh-border: rgba(255, 255, 255, 0.14);
+  --sh-text: #f4f4f5;
+  --sh-text-muted: #a1a1aa;
+  --sh-hover-bg: rgba(255, 255, 255, 0.1);
+  --sh-accent: #3b82f6;
+  --sh-accent-bg: rgba(59, 130, 246, 0.22);
+  --sh-radius: 12px;
+  --sh-btn-radius: 8px;
+  --sh-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --sh-blur: blur(12px);
+  --sh-font: system-ui, -apple-system, sans-serif;
+
+  position: fixed;
+  z-index: 2147483610;
+  width: 224px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--sh-bg);
+  border: 1px solid var(--sh-border);
+  border-radius: var(--sh-radius);
+  box-shadow: var(--sh-shadow);
+  backdrop-filter: var(--sh-blur);
+  color: var(--sh-text);
+  font-family: var(--sh-font);
+  font-size: 12px;
+  user-select: none;
+  box-sizing: border-box;
+}
+
+#sh-control-popover[data-theme="light"] {
+  --sh-hover-bg: rgba(0, 0, 0, 0.08);
+  --sh-text-muted: #52525b;
+  --sh-accent-bg: rgba(37, 99, 235, 0.15);
+}
+
+#sh-control-popover .sh-pop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+#sh-control-popover .sh-pop-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--sh-text-muted);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+#sh-control-popover .sh-pop-close:hover {
+  background: var(--sh-hover-bg);
+  color: var(--sh-text);
+}
+
+#sh-control-popover .sh-pop-row {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+}
+
+#sh-control-popover .sh-pop-btn {
+  appearance: none;
+  border: 1px solid var(--sh-border);
+  background: transparent;
+  color: var(--sh-text);
+  flex: 1 1 0;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 6px;
+  border-radius: var(--sh-btn-radius);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 100ms ease, border-color 140ms ease;
+  box-sizing: border-box;
+}
+
+#sh-control-popover .sh-pop-btn:hover:not(:disabled) {
+  background: var(--sh-hover-bg);
+}
+
+#sh-control-popover .sh-pop-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+#sh-control-popover .sh-pop-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+#sh-control-popover .sh-pop-btn.active {
+  background: var(--sh-accent-bg);
+  border-color: var(--sh-accent);
+  color: var(--sh-accent);
+}
+
+#sh-control-popover .sh-pop-btn svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+#sh-control-popover .sh-pop-point {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#sh-control-popover .sh-pop-step {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#sh-control-popover .sh-pop-clear {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+#sh-control-popover .sh-pop-value {
+  flex-grow: 1.5;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+#sh-control-popover .sh-pop-check-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--sh-text);
+  cursor: pointer;
+}
+
+#sh-control-popover .sh-pop-check-row input {
+  accent-color: var(--sh-accent);
+  margin: 0;
+}
+
+#sh-control-popover .sh-pop-status {
+  font-size: 11px;
+  color: var(--sh-text-muted);
+  text-align: center;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--sh-hover-bg);
+}
+
+#sh-control-popover .sh-pop-slider {
+  width: 100%;
+  accent-color: var(--sh-accent);
+  cursor: pointer;
+  margin: 2px 0;
+}
+
+#sh-control-popover .sh-pop-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+#sh-control-popover .sh-pop-preset {
+  height: 28px;
+  font-size: 11px;
+  padding: 0 2px;
+}
+
+/* Seletor visual de elemento (Element Picker) */
+.sh-picker-banner {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #18181b;
+  color: #f4f4f5;
+  border: 1px solid rgba(59, 130, 246, 0.7);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+}
+
+.sh-picker-count {
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+.sh-picker-cancel {
+  appearance: none;
+  border: none;
+  background: #3f3f46;
+  color: #f4f4f5;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.sh-picker-cancel:hover {
+  background: #52525b;
+}
+
+.sh-picker-highlight {
+  position: fixed;
+  display: none;
+  pointer-events: none;
+  z-index: 2147483646;
+  border: 2px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.16);
+  border-radius: 8px;
+  box-sizing: border-box;
+}

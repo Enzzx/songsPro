@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Songsterr Helper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <h1>Songsterr Helper</h1>
+      <span id="site-badge" class="badge">Verificando...</span>
+    </header>
+
+    <label class="toggle-row" for="enabled-toggle">
+      <span>Extensão ativa</span>
+      <input type="checkbox" id="enabled-toggle" />
+    </label>
+
+    <label class="toggle-row" for="block-popups-toggle">
+      <span>Bloquear popups do site (anúncios e sincronização)</span>
+      <input type="checkbox" id="block-popups-toggle" />
+    </label>
+
+    <p id="status-text" class="status"></p>
+
+    <section class="section">
+      <div class="section-header">
+        <span class="section-label">Botões substituídos (1 para 1)</span>
+        <div class="mini-actions">
+          <button id="enable-all" type="button">Ativar todos</button>
+        </div>
+      </div>
+      <div id="controls-list" class="controls-list"></div>
+    </section>
+
+    <footer class="footer">
+      <button
+        id="pick-panel"
+        type="button"
+        class="primary"
+        title="Caso a detecção automática não encontre o painel de controles do Songsterr, clique aqui e depois clique sobre o painel na página."
+      >Selecionar painel</button>
+      <button id="open-options" type="button">Opções</button>
+    </footer>
+  </main>
+
+  <script src="../shared/webext.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

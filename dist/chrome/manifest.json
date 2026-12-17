@@ -1,0 +1,71 @@
+{
+  "manifest_version": 3,
+  "name": "Songsterr Helper",
+  "version": "0.7.4",
+  "description": "Substitui 1 para 1 os botões do painel nativo do Songsterr e bloqueia popups de anúncios e sincronização, mantendo o restante do painel e da cifra intactos.",
+  "minimum_chrome_version": "102",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "*://*.songsterr.com/*"
+  ],
+  "background": {
+    "service_worker": "background/background.js"
+  },
+  "action": {
+    "default_title": "Songsterr Helper",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": false
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.songsterr.com/*"
+      ],
+      "js": [
+        "content/page-bridge.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.songsterr.com/*"
+      ],
+      "js": [
+        "shared/webext.js",
+        "content/catalog.js",
+        "content/detector.js",
+        "content/picker.js",
+        "content/gp-exporter.js",
+        "content/songsterr-api.js",
+        "content/popup-blocker.js",
+        "content/panel-ui.js",
+        "content/content.js"
+      ],
+      "css": [
+        "content/content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
