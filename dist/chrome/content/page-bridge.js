@@ -22,7 +22,12 @@
     "countInBetweenLoops",
     "solo",
     "mute",
-    "hasLoopStart"
+    "hasLoopStart",
+    "songId",
+    "revisionId",
+    "currentPartId",
+    "transpose",
+    "measuresCount"
   ];
 
   const EMPTY_SNAPSHOT = {
@@ -37,9 +42,15 @@
     countInBetweenLoops: false,
     solo: false,
     mute: false,
+    mixerTrackTypes: {},
+    tracksList: [],
     timestampsCount: 0,
     hasLoopStart: false,
-    songId: 0
+    songId: 0,
+    revisionId: 0,
+    currentPartId: null,
+    transpose: 0,
+    measuresCount: 0
   };
 
   function setRootAttr(name, value) {
@@ -370,20 +381,31 @@
     return "focus";
   }
 
-  function computeMixerToggle(state, type) {
+  function computeMixerToggle(state, type, explicitPartId = null) {
     const playback = state?.playback;
     const configurations = playback?.configurations;
     const config = configurations?.tab;
-    const mixer = config?.mixer;
-    if (!mixer || typeof mixer !== "object") {
+    if (!config || typeof config !== "object") {
       return null;
     }
+    const mixer =
+      config.mixer && typeof config.mixer === "object"
+        ? config.mixer
+        : { tracks: {} };
 
     const tracks =
       mixer.tracks && typeof mixer.tracks === "object" ? mixer.tracks : {};
-    const rawCurrentPartId = getCurrentPartId(state);
-    const currentPartId = Number(rawCurrentPartId);
-    if (rawCurrentPartId === null || rawCurrentPartId === undefined || !Number.isFinite(currentPartId)) {
+    const hasExplicitPartId =
+      explicitPartId !== null &&
+      explicitPartId !== undefined &&
+      Number.isFinite(Number(explicitPartId));
+    const rawTargetPartId = hasExplicitPartId ? explicitPartId : getCurrentPartId(state);
+    const targetPartId = Number(rawTargetPartId);
+    if (
+      rawTargetPartId === null ||
+      rawTargetPartId === undefined ||
+      !Number.isFinite(targetPartId)
+    ) {
       return null;
     }
 
@@ -395,15 +417,21 @@
       }
     }
     const metaTracks = state?.meta?.current?.tracks;
-    if (Array.isArray(metaTracks)) {
-      metaTracks.forEach((track, index) => {
-        const id = Number(track?.partId ?? index);
-        if (Number.isFinite(id)) {
-          allIds.add(id);
-        }
-      });
-    }
-    allIds.add(currentPartId);
+    const fallbackTracks = !Array.isArray(metaTracks) || metaTracks.length === 0
+      ? readSsrStateFallback()?.tracks
+      : null;
+    const sourceTracks = Array.isArray(metaTracks) && metaTracks.length > 0
+      ? metaTracks
+      : Array.isArray(fallbackTracks)
+        ? fallbackTracks
+        : [];
+    sourceTracks.forEach((track, index) => {
+      const id = Number(track?.partId ?? track?.trackId ?? index);
+      if (Number.isFinite(id)) {
+        allIds.add(id);
+      }
+    });
+    allIds.add(targetPartId);
 
     const dominant = getMixerDominantType(tracks);
     let activeIds =
@@ -415,7 +443,13 @@
         : [];
 
     if (type === "solo") {
-      if (activeIds.includes(currentPartId)) {
+      if (hasExplicitPartId) {
+        if (activeIds.includes(targetPartId)) {
+          activeIds = activeIds.filter((id) => id !== targetPartId);
+        } else {
+          activeIds = [...activeIds, targetPartId];
+        }
+      } else if (activeIds.includes(targetPartId)) {
         activeIds = [];
       } else {
         const selected =
@@ -426,17 +460,17 @@
                 .map((id) => Number(id))
                 .filter((id) => Number.isFinite(id))
             : [];
-        activeIds = selected.length > 0 ? selected : [currentPartId];
+        activeIds = selected.length > 0 ? selected : [targetPartId];
       }
     } else if (type === "mute") {
-      if (activeIds.includes(currentPartId)) {
-        activeIds = activeIds.filter((id) => id !== currentPartId);
+      if (activeIds.includes(targetPartId)) {
+        activeIds = activeIds.filter((id) => id !== targetPartId);
       } else {
         // Mesma proteção do site: não silenciar todas as faixas de uma vez.
-        if (activeIds.length > 0 && activeIds.length === allIds.size - 1) {
+        if (allIds.size <= 1 || activeIds.length >= allIds.size - 1) {
           return null;
         }
-        activeIds = [...activeIds, currentPartId];
+        activeIds = [...activeIds, targetPartId];
       }
     } else {
       return null;
@@ -492,6 +526,12 @@
       }
       return value;
     });
+    const mixerSig = Object.keys(snapshot.mixerTrackTypes || {})
+      .sort()
+      .map((k) => `${k}:${snapshot.mixerTrackTypes[k]}`)
+      .join(",");
+    values.push(mixerSig);
+    values.push((snapshot.tracksList || []).length);
     values.push(snapshot.timestampsCount || 0);
     return values.join("|");
   }
@@ -560,9 +600,16 @@
       }
 
       const register = (action, type) => {
-        store.on(action, (state) => {
+        store.on(action, (state, payload) => {
           try {
-            return computeMixerToggle(state, type) || undefined;
+            const partId =
+              payload &&
+              typeof payload === "object" &&
+              payload.partId !== undefined &&
+              payload.partId !== null
+                ? payload.partId
+                : null;
+            return computeMixerToggle(state, type, partId) || undefined;
           } catch {
             return undefined;
           }
@@ -625,6 +672,27 @@
 
         const loopStart = readNumber(position.loopStart, 0);
         const loopEnd = readNumber(position.loopEnd, 0);
+        const metaCurrent = state?.meta?.current || {};
+        const rawMeasures = state?.part?.current?.measures;
+        const measuresCount = Array.isArray(rawMeasures) ? rawMeasures.length : 0;
+
+        const mixerTrackTypes = {};
+        for (const [key, val] of Object.entries(mixerTracks)) {
+          mixerTrackTypes[String(key)] =
+            typeof val?.type === "string" ? val.type.toLowerCase() : "none";
+        }
+
+        const rawMetaTracks =
+          Array.isArray(metaCurrent.tracks) && metaCurrent.tracks.length > 0
+            ? metaCurrent.tracks
+            : Array.isArray(readSsrStateFallback()?.tracks)
+              ? readSsrStateFallback().tracks
+              : [];
+        const tracksList = rawMetaTracks.map((t, idx) => ({
+          partId: readNumber(t?.partId, idx),
+          name: String(t?.name || ""),
+          instrument: String(t?.instrument || "")
+        }));
 
         this.timestamps = timestamps;
         return {
@@ -639,9 +707,18 @@
           countInBetweenLoops: readBoolean(config.countInBetweenLoops),
           solo: currentTrackType === "solo",
           mute: currentTrackType === "mute",
+          mixerTrackTypes,
+          tracksList,
           timestampsCount: timestamps.length,
           hasLoopStart: this.startMarked || loopEnd > loopStart || loopStart > 0,
-          songId: readNumber(state?.meta?.songId || state?.player?.songId, 0)
+          songId: readNumber(state?.meta?.songId || metaCurrent.songId || state?.player?.songId, 0),
+          revisionId: readNumber(metaCurrent.revisionId ?? state?.meta?.revisionId, 0),
+          currentPartId: currentPartId !== null && currentPartId !== undefined ? currentPartId : null,
+          transpose: readNumber(
+            config.transpose ?? state?.playback?.transpose ?? state?.transpose,
+            0
+          ),
+          measuresCount
         };
       } catch (error) {
         this.store = null;
@@ -873,28 +950,205 @@
       return ok;
     }
 
-    toggleSolo() {
+    toggleSolo(partId) {
       this.ensureStore();
       if (!this.mixerActionsReady) {
         return false;
       }
-      const ok = this.dispatch("sh/toggleSolo");
+      const hasPartId =
+        partId !== undefined && partId !== null && Number.isFinite(Number(partId));
+      const ok = hasPartId
+        ? this.dispatch("sh/toggleSolo", { partId: Number(partId) })
+        : this.dispatch("sh/toggleSolo");
       if (ok) {
         this.refresh();
       }
       return ok;
     }
 
-    toggleMute() {
+    toggleMute(partId) {
       this.ensureStore();
       if (!this.mixerActionsReady) {
         return false;
       }
-      const ok = this.dispatch("sh/toggleMute");
+      const hasPartId =
+        partId !== undefined && partId !== null && Number.isFinite(Number(partId));
+      const ok = hasPartId
+        ? this.dispatch("sh/toggleMute", { partId: Number(partId) })
+        : this.dispatch("sh/toggleMute");
       if (ok) {
         this.refresh();
       }
       return ok;
+    }
+
+    probeTrackPartId() {
+      const el = document.querySelector('[data-sh-probe="1"]');
+      if (!el) {
+        return null;
+      }
+
+      const validPartIds = new Set();
+      try {
+        const store = this.ensureStore();
+        const state = store?.get?.();
+        const metaTracks = state?.meta?.current?.tracks;
+        const ssrTracks = readSsrStateFallback()?.tracks;
+        const trackSources = [
+          Array.isArray(metaTracks) ? metaTracks : [],
+          Array.isArray(ssrTracks) ? ssrTracks : []
+        ];
+        for (const source of trackSources) {
+          source.forEach((t, idx) => {
+            const id = Number(t?.partId ?? t?.trackId ?? idx);
+            if (Number.isFinite(id)) {
+              validPartIds.add(id);
+            }
+          });
+        }
+        const mixerTracks = state?.playback?.configurations?.tab?.mixer?.tracks;
+        if (mixerTracks && typeof mixerTracks === "object") {
+          for (const key of Object.keys(mixerTracks)) {
+            const id = Number(key);
+            if (Number.isFinite(id)) {
+              validPartIds.add(id);
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      const extractValidPartId = (candidate) => {
+        if (candidate === null || candidate === undefined || candidate === "") {
+          return null;
+        }
+        const num = Number(candidate);
+        if (!Number.isFinite(num)) {
+          return null;
+        }
+        if (validPartIds.size > 0 && !validPartIds.has(num)) {
+          return null;
+        }
+        return num;
+      };
+
+      const inspectPropsObj = (obj) => {
+        if (!obj || typeof obj !== "object") {
+          return null;
+        }
+        try {
+          const candidates = [
+            obj.partId,
+            obj.part_id,
+            obj.trackId,
+            obj.track_id,
+            obj.trackPartId,
+            obj.part?.partId,
+            obj.part?.id,
+            obj.track?.partId,
+            obj.track?.trackId,
+            obj.track?.id,
+            obj.item?.partId,
+            obj.item?.trackId,
+            obj.data?.partId,
+            obj.meta?.partId,
+            obj.trackMeta?.partId
+          ];
+          for (const c of candidates) {
+            const valid = extractValidPartId(c);
+            if (valid !== null) {
+              return valid;
+            }
+          }
+        } catch {
+          // ignore
+        }
+        return null;
+      };
+
+      let cur = el;
+      let depth = 0;
+      while (
+        cur &&
+        cur.nodeType === 1 &&
+        cur !== document.body &&
+        cur !== document.documentElement &&
+        cur.id !== "root" &&
+        cur.id !== "app" &&
+        cur.id !== "apptab" &&
+        depth < 12
+      ) {
+        // 1. Atributos DOM diretos
+        for (const attr of ["data-part-id", "data-track-id", "data-part", "data-partid"]) {
+          const valid = extractValidPartId(cur.getAttribute?.(attr));
+          if (valid !== null) {
+            return valid;
+          }
+        }
+        if (cur.id) {
+          const idMatch = cur.id.match(/(?:track|part|mixer)[_-]?(\d+)\b/i);
+          if (idMatch) {
+            const valid = extractValidPartId(idMatch[1]);
+            if (valid !== null) {
+              return valid;
+            }
+          }
+        }
+
+        // 2. Ponteiros internos Preact
+        try {
+          for (const key of ["__v", "_v", "__k", "__c", "_component"]) {
+            const node = cur[key];
+            if (!node || typeof node !== "object") {
+              continue;
+            }
+            const directHit = inspectPropsObj(node.props);
+            if (directHit !== null) {
+              return directHit;
+            }
+            let v = node;
+            for (let hop = 0; hop < 16 && v && typeof v === "object"; hop += 1) {
+              const pHit = inspectPropsObj(v.props) ?? inspectPropsObj(v.__c?.props);
+              if (pHit !== null) {
+                return pHit;
+              }
+              v = v.__;
+            }
+          }
+        } catch {
+          // ignore
+        }
+
+        // 3. Ponteiros internos React
+        try {
+          const ownNames = Object.getOwnPropertyNames(cur);
+          for (const name of ownNames) {
+            if (name.startsWith("__reactProps$")) {
+              const hit = inspectPropsObj(cur[name]);
+              if (hit !== null) {
+                return hit;
+              }
+            } else if (name.startsWith("__reactFiber$")) {
+              let fiber = cur[name];
+              for (let hop = 0; hop < 16 && fiber && typeof fiber === "object"; hop += 1) {
+                const hit = inspectPropsObj(fiber.memoizedProps);
+                if (hit !== null) {
+                  return hit;
+                }
+                fiber = fiber.return;
+              }
+            }
+          }
+        } catch {
+          // ignore
+        }
+
+        cur = cur.parentElement;
+        depth += 1;
+      }
+
+      return null;
     }
 
     printTab() {
@@ -955,7 +1209,42 @@
       return ok;
     }
 
-    readPlayerExportContext() {
+    seekTo(ms) {
+      const snapshot = this.snapshot?.available ? this.snapshot : this.readState();
+      const cursor = Math.max(0, Math.round(Number(ms) || 0));
+      let loopStart = snapshot.loopStart;
+      let loopEnd = snapshot.loopEnd;
+      if (loopEnd > loopStart && (cursor < loopStart || cursor >= loopEnd)) {
+        loopStart = 0;
+        loopEnd = 0;
+      }
+      const ok = this.dispatch("cursor/move", {
+        cursor,
+        loopStart,
+        loopEnd,
+        source: "songsterr-helper"
+      });
+      if (ok) {
+        if (loopStart === 0 && loopEnd === 0 && snapshot.loopEnd > snapshot.loopStart) {
+          this.startMarked = false;
+          this.loopStartMemory = 0;
+          this.rememberedLoop = null;
+        }
+        this.refresh();
+      }
+      return ok;
+    }
+
+    setLoopRange(startMs, endMs) {
+      const start = Math.max(0, Math.round(Number(startMs) || 0));
+      const end = Math.round(Number(endMs) || 0);
+      if (!(end > start)) {
+        return false;
+      }
+      return this.applyLoop(start, end, true);
+    }
+
+    readSongContextBase() {
       const store = this.ensureStore();
       if (!store) {
         return null;
@@ -1048,23 +1337,45 @@
       }
 
       const config = cloneValue(rawState?.playback?.configurations?.tab) || {};
-      const position = cloneValue(rawState?.cursor?.position) || {};
-      const playerState = {
-        speed: readNumber(config.speed, 100),
-        mixerTracks:
-          config.mixer?.tracks && typeof config.mixer.tracks === "object"
-            ? config.mixer.tracks
-            : {},
-        transpose: readNumber(
-          config.transpose ?? rawState?.playback?.transpose ?? rawState?.transpose,
-          0
-        ),
-        currentPartId,
-        loopStart: readNumber(position.loopStart, 0),
-        loopEnd: readNumber(position.loopEnd, 0)
-      };
+      const transpose = readNumber(
+        config.transpose ?? rawState?.playback?.transpose ?? rawState?.transpose,
+        0
+      );
+
+      const storeMarkers = [];
+      const markerSources = [
+        ["part.current.markers", rawState?.part?.current?.markers],
+        ["part.current.sections", rawState?.part?.current?.sections],
+        ["part.markers", rawState?.part?.markers],
+        ["part.sections", rawState?.part?.sections],
+        ["meta.current.markers", rawState?.meta?.current?.markers],
+        ["meta.current.sections", rawState?.meta?.current?.sections],
+        ["markers", rawState?.markers],
+        ["sections", rawState?.sections],
+        ["tablature.markers", rawState?.tablature?.markers],
+        ["tablature.sections", rawState?.tablature?.sections],
+        ["ssr.markers", ssr?.markers],
+        ["ssr.sections", ssr?.sections]
+      ];
+      for (const [source, candidate] of markerSources) {
+        if (!candidate || typeof candidate !== "object") {
+          continue;
+        }
+        if (Array.isArray(candidate) && candidate.length === 0) {
+          continue;
+        }
+        const cloned = cloneValue(candidate);
+        if (!cloned || typeof cloned !== "object") {
+          continue;
+        }
+        if (Array.isArray(cloned) ? cloned.length > 0 : Object.keys(cloned).length > 0) {
+          storeMarkers.push({ source, data: cloned });
+        }
+      }
 
       return {
+        rawState,
+        config,
         songId,
         revisionId,
         image,
@@ -1074,6 +1385,60 @@
         inMemoryPartsEntries: Array.from(inMemoryParts.entries()),
         partCurrent,
         currentPartId,
+        transpose,
+        storeMarkers
+      };
+    }
+
+    readSongStructureContext() {
+      const base = this.readSongContextBase();
+      if (!base) {
+        return null;
+      }
+      return {
+        songId: base.songId,
+        revisionId: base.revisionId,
+        image: base.image,
+        title: base.title,
+        artist: base.artist,
+        tracksMeta: base.tracksMeta,
+        inMemoryPartsEntries: base.inMemoryPartsEntries,
+        partCurrent: base.partCurrent,
+        currentPartId: base.currentPartId,
+        transpose: base.transpose,
+        storeMarkers: base.storeMarkers
+      };
+    }
+
+    readPlayerExportContext() {
+      const base = this.readSongContextBase();
+      if (!base) {
+        return null;
+      }
+
+      const position = cloneValue(base.rawState?.cursor?.position) || {};
+      const playerState = {
+        speed: readNumber(base.config.speed, 100),
+        mixerTracks:
+          base.config.mixer?.tracks && typeof base.config.mixer.tracks === "object"
+            ? base.config.mixer.tracks
+            : {},
+        transpose: base.transpose,
+        currentPartId: base.currentPartId,
+        loopStart: readNumber(position.loopStart, 0),
+        loopEnd: readNumber(position.loopEnd, 0)
+      };
+
+      return {
+        songId: base.songId,
+        revisionId: base.revisionId,
+        image: base.image,
+        title: base.title,
+        artist: base.artist,
+        tracksMeta: base.tracksMeta,
+        inMemoryPartsEntries: base.inMemoryPartsEntries,
+        partCurrent: base.partCurrent,
+        currentPartId: base.currentPartId,
         playerState
       };
     }
@@ -1127,13 +1492,17 @@
         toggleMetronome: () => this.toggleMetronome(),
         toggleCountIn: () => this.toggleCountIn(),
         toggleCountInBetweenLoops: () => this.toggleCountInBetweenLoops(),
-        toggleSolo: () => this.toggleSolo(),
-        toggleMute: () => this.toggleMute(),
+        toggleSolo: (partId) => this.toggleSolo(partId),
+        toggleMute: (partId) => this.toggleMute(partId),
+        probeTrackPartId: () => this.probeTrackPartId(),
         printTab: () => this.printTab(),
         togglePlay: () => this.togglePlay(),
         setPlaying: (shouldPlay) => this.setPlaying(shouldPlay),
         restart: () => this.restart(),
         seekBy: (deltaMs) => this.seekBy(deltaMs),
+        seekTo: (ms) => this.seekTo(ms),
+        setLoopRange: (startMs, endMs) => this.setLoopRange(startMs, endMs),
+        readSongStructureContext: () => this.readSongStructureContext(),
         readPlayerExportContext: () => this.readPlayerExportContext()
       };
 

@@ -1,7 +1,7 @@
 (() => {
   const ns = (window.SongsterrHelper = window.SongsterrHelper || {});
 
-  const EXTENSION_SELECTOR = "#sh-control-popover, #sh-export-toast, .sh-picker-ui, .sh-download-link";
+  const EXTENSION_SELECTOR = "#sh-control-popover, #sh-export-toast, #sh-structure-sidebar, #sh-structure-btn, [data-sh-injected], .sh-picker-ui, .sh-download-link";
   const POPOVER_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"], [aria-modal="true"]';
   const INTERACTIVE_SELECTOR = 'button, [role="button"], a[href], input[type="checkbox"]';
   const CORE_PLAYER_KEYS = new Set([

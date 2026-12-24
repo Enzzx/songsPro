@@ -24,9 +24,15 @@
     countInBetweenLoops: false,
     solo: false,
     mute: false,
+    mixerTrackTypes: {},
+    tracksList: [],
     timestampsCount: 0,
     hasLoopStart: false,
-    songId: 0
+    songId: 0,
+    revisionId: 0,
+    currentPartId: null,
+    transpose: 0,
+    measuresCount: 0
   };
 
   function discoverCdnPartUrlTemplate(songId, revisionId, image) {
@@ -109,6 +115,7 @@
       this.destroyed = false;
       this.requestSeq = 0;
       this.pendingReply = null;
+      this.partCache = new Map();
 
       this.onSnapshotEvent = this.onSnapshotEvent.bind(this);
       this.onReplyEvent = this.onReplyEvent.bind(this);
@@ -272,12 +279,41 @@
       return Boolean(this.sendBridgeCommand("toggleCountInBetweenLoops"));
     }
 
-    toggleSolo() {
-      return Boolean(this.sendBridgeCommand("toggleSolo"));
+    toggleSolo(partId) {
+      const hasPartId =
+        partId !== undefined && partId !== null && Number.isFinite(Number(partId));
+      return Boolean(
+        this.sendBridgeCommand("toggleSolo", hasPartId ? [Number(partId)] : [])
+      );
     }
 
-    toggleMute() {
-      return Boolean(this.sendBridgeCommand("toggleMute"));
+    toggleMute(partId) {
+      const hasPartId =
+        partId !== undefined && partId !== null && Number.isFinite(Number(partId));
+      return Boolean(
+        this.sendBridgeCommand("toggleMute", hasPartId ? [Number(partId)] : [])
+      );
+    }
+
+    probeTrackPartId(el) {
+      if (!el || el.nodeType !== 1 || !el.isConnected) {
+        return null;
+      }
+      const hadAttr = el.hasAttribute("data-sh-probe");
+      const prevVal = hadAttr ? el.getAttribute("data-sh-probe") : null;
+      el.setAttribute("data-sh-probe", "1");
+      try {
+        const result = this.sendBridgeCommand("probeTrackPartId");
+        return result !== null && result !== undefined && Number.isFinite(Number(result))
+          ? Number(result)
+          : null;
+      } finally {
+        if (hadAttr) {
+          el.setAttribute("data-sh-probe", prevVal);
+        } else {
+          el.removeAttribute("data-sh-probe");
+        }
+      }
     }
 
     readPlayerExportContext() {
@@ -291,6 +327,50 @@
           Array.isArray(raw.inMemoryPartsEntries) ? raw.inMemoryPartsEntries : []
         )
       };
+    }
+
+    readSongStructureContext() {
+      const raw = this.sendBridgeCommand("readSongStructureContext");
+      if (!raw || typeof raw !== "object") {
+        return null;
+      }
+      return {
+        ...raw,
+        inMemoryParts: new Map(
+          Array.isArray(raw.inMemoryPartsEntries) ? raw.inMemoryPartsEntries : []
+        )
+      };
+    }
+
+    async fetchSinglePart(context, partId) {
+      if (!context || partId === null || partId === undefined) {
+        return null;
+      }
+      const { songId, revisionId, image } = context;
+      const cacheKey = `${songId || 0}:${revisionId || 0}:${partId}`;
+      if (this.partCache.has(cacheKey)) {
+        return this.partCache.get(cacheKey);
+      }
+
+      const templateFn = discoverCdnPartUrlTemplate(songId, revisionId, image);
+      const urls = buildCandidatePartUrls(templateFn, songId, revisionId, image, partId);
+      for (const url of urls) {
+        try {
+          const resp = await fetch(url, { credentials: "omit" });
+          if (!resp.ok) {
+            continue;
+          }
+          const json = await resp.json();
+          if (json && Array.isArray(json.measures)) {
+            const enriched = { ...json, partId };
+            this.partCache.set(cacheKey, enriched);
+            return enriched;
+          }
+        } catch {
+          // Tenta próximo host CDN
+        }
+      }
+      return null;
     }
 
     async fetchMissingParts(context) {
@@ -454,6 +534,14 @@
 
     seekBy(deltaMs) {
       return Boolean(this.sendBridgeCommand("seekBy", [deltaMs]));
+    }
+
+    seekTo(ms) {
+      return Boolean(this.sendBridgeCommand("seekTo", [ms]));
+    }
+
+    setLoopRange(startMs, endMs) {
+      return Boolean(this.sendBridgeCommand("setLoopRange", [startMs, endMs]));
     }
 
     hasLoop() {

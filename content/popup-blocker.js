@@ -14,7 +14,11 @@
     "#download_modal",
     '[id^="download_edits_"]',
     '[data-tab-control="print"]',
-    '[class*="sQ9C_a_print"]'
+    '[class*="sQ9C_a_print"]',
+    '[id*="mixer" i]',
+    '[id*="tracks-panel" i]',
+    '[data-testid*="mixer" i]',
+    '[data-testid*="tracks" i]'
   ].join(", ");
 
   const EXPLICIT_POPUP_SELECTOR = [
@@ -198,7 +202,7 @@
       return true;
     }
 
-    if (el.closest?.("#sh-control-popover, #sh-export-toast, .sh-picker-ui, .sh-download-link")) {
+    if (el.closest?.("#sh-control-popover, #sh-export-toast, #sh-structure-sidebar, #sh-structure-btn, [data-sh-injected], .sh-picker-ui, .sh-download-link")) {
       return true;
     }
 
@@ -227,7 +231,7 @@
 
     if (
       el.querySelector?.(
-        '#tablature, #showroom, #controls, #controls-panel-handle, #control-play, [id^="c-play"], [data-controls-top-panel], use[href*="cursor" i], use[href*="playhead" i], [id*="cursor" i], [class*="cursor" i], [id*="playhead" i], [class*="playhead" i], [data-sh-replaced], input[type="password"], textarea'
+        '#tablature, #showroom, #controls, #controls-panel-handle, #control-play, [id^="c-play"], [data-controls-top-panel], use[href*="cursor" i], use[href*="playhead" i], [id*="cursor" i], [class*="cursor" i], [id*="playhead" i], [class*="playhead" i], [data-sh-replaced], input[type="password"], input[type="range"], textarea'
       )
     ) {
       return true;

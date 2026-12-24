@@ -329,6 +329,7 @@
       return;
     }
     setAttrIfChanged(el, "data-sh-replaced", null);
+    setAttrIfChanged(el, "data-sh-part-id", null);
     setAttrIfChanged(el, "data-sh-active", null);
     setAttrIfChanged(el, "data-sh-popover-open", null);
     setAttrIfChanged(el, "data-sh-loop-partial", null);
@@ -336,6 +337,551 @@
     setAttrIfChanged(el, "data-sh-download-ok", null);
     setAttrIfChanged(el, "data-sh-download-error", null);
     restoreNativeButtonAttributes(el);
+  }
+
+  const EXTENSION_UI_SELECTOR =
+    "#sh-control-popover, #sh-export-toast, #sh-structure-sidebar, #sh-structure-btn, [data-sh-injected], .sh-picker-ui";
+
+  const MIXER_SOLO_RE =
+    /\b(unsolo|solo(?:\s+(?:track|part|faixa))?|solad[oa]|ouvir(?:\s+(?:apenas|s[óo]|esta\s+faixa|faixa|track|parte))?|escutar(?:\s+(?:apenas|s[óo]|esta\s+faixa|faixa|track|parte))?|somente\s+(?:esta\s+)?faixa|listen(?:\s+(?:only|to\s+(?:this\s+)?(?:track|part)))?|headphones?|isolate|isolad[oa]|control-solo|c-solo)\b/i;
+
+  const MIXER_MUTE_RE =
+    /\b(unmute[ds]?|mute[ds]?|mutar(?:\s+(?:faixa|track|parte))?|silenciar(?:\s+(?:faixa|track|parte))?|silenciad[oa]|desativar\s+(?:som|[áa]udio|audio|faixa)|sem\s+som|mudo|volume[-_]?off|sound[-_]?off|speaker[-_]?off|audio[-_]?off|control-mute|c-mute)\b/i;
+
+  const CURRENT_TRACK_ONLY_RE = /\b(current\s+(?:track|part)|faixa\s+atual)\b/i;
+
+  const STRONG_MIXER_CONTEXT_SELECTOR = [
+    '[role="dialog"]',
+    '[role="alertdialog"]',
+    '[role="menu"]',
+    '[role="listbox"]',
+    '[aria-modal="true"]',
+    '[id*="mixer" i]',
+    '[id*="tracks" i]',
+    '[id*="track-panel" i]',
+    '[data-testid*="mixer" i]',
+    '[data-testid*="tracks" i]'
+  ].join(", ");
+
+  const MIXER_INTERACTIVE_SELECTOR = [
+    "button",
+    '[role="button"]',
+    '[role="switch"]',
+    '[role="checkbox"]',
+    'input[type="checkbox"]',
+    '[tabindex]:not([tabindex="-1"])'
+  ].join(", ");
+
+  const MIXER_BUTTON_QUERY_SELECTOR = [
+    "button",
+    '[role="button"]',
+    '[role="switch"]',
+    '[role="checkbox"]',
+    'input[type="checkbox"]',
+    '[tabindex]:not([tabindex="-1"])',
+    '[aria-label*="solo" i]',
+    '[aria-label*="mute" i]',
+    '[aria-label*="silenc" i]',
+    '[title*="solo" i]',
+    '[title*="mute" i]',
+    '[data-tooltip*="solo" i]',
+    '[data-tooltip*="mute" i]',
+    '[data-tooltip-content*="solo" i]',
+    '[data-tooltip-content*="mute" i]',
+    '[data-testid*="solo" i]',
+    '[data-testid*="mute" i]'
+  ].join(", ");
+
+  function isStrongMixerContext(el) {
+    const node = el?.nodeType === 1 ? el : el?.parentElement;
+    return Boolean(node?.closest?.(STRONG_MIXER_CONTEXT_SELECTOR));
+  }
+
+  function looksLikeMixerButtonElement(el) {
+    if (!el || el.nodeType !== 1) {
+      return false;
+    }
+    if (el.matches?.(MIXER_INTERACTIVE_SELECTOR)) {
+      return true;
+    }
+    try {
+      const style = window.getComputedStyle(el);
+      if (style.cursor === "pointer") {
+        const rect = el.getBoundingClientRect?.();
+        if (!rect || (rect.width > 0 && rect.height > 0 && rect.width <= 220 && rect.height <= 96)) {
+          return true;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+
+  function getMixerButtonHint(el) {
+    const parts = [];
+    const push = (value) => {
+      const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+      if (text) {
+        parts.push(text);
+      }
+    };
+
+    push(getHintIncludingOriginalAttrs(el));
+    if (!el || el.nodeType !== 1) {
+      return parts.join(" | ");
+    }
+    for (const attr of [
+      "data-action",
+      "data-testid",
+      "data-cy",
+      "data-tooltip",
+      "data-tooltip-content",
+      "data-icon",
+      "aria-description"
+    ]) {
+      push(el.getAttribute?.(attr));
+    }
+
+    // Elementos internos (ícones wrappers, spans visuais) podem carregar o rótulo.
+    let count = 0;
+    for (const child of el.querySelectorAll?.("[aria-label], [title], [data-tooltip], [data-tooltip-content], [data-icon]") || []) {
+      if (count >= 8) {
+        break;
+      }
+      count += 1;
+      for (const attr of ["aria-label", "title", "data-tooltip", "data-tooltip-content", "data-icon"]) {
+        push(child.getAttribute?.(attr));
+      }
+    }
+
+    // Checkbox/label do mixer podem estar envolvidos por <label> ou ter texto associado.
+    const labelEl = el.closest?.("label") || (el.labels && el.labels[0]) || null;
+    if (labelEl && labelEl !== el) {
+      const labelText = labelEl.textContent || "";
+      if (labelText.length <= 80) {
+        push(labelText);
+      }
+    }
+
+    return parts.join(" | ");
+  }
+
+  function getMixerShortText(btn) {
+    if (!btn) {
+      return "";
+    }
+    let text = (btn.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!text && btn.labels && btn.labels[0]) {
+      text = (btn.labels[0].textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+    }
+    return text.length <= 24 ? text : "";
+  }
+
+  function getHintIncludingOriginalAttrs(el) {
+    const parts = [];
+    const baseHint = ns.getControlHintText ? ns.getControlHintText(el) : "";
+    if (baseHint) {
+      parts.push(baseHint);
+    }
+    const record = nativeAttributeSnapshots.get(el);
+    if (record?.attrs) {
+      for (const attr of ["aria-label", "title", "data-tooltip", "data-tooltip-content"]) {
+        const orig = record.attrs.get(attr)?.original;
+        if (orig) {
+          parts.push(orig);
+        }
+      }
+    }
+    return parts.join(" | ");
+  }
+
+  function classifyMixerTrackButton(btn) {
+    if (!btn || btn.nodeType !== 1) {
+      return null;
+    }
+    const replacedTag = btn.getAttribute?.("data-sh-replaced");
+    if (replacedTag === "mixer-solo") {
+      return "solo";
+    }
+    if (replacedTag === "mixer-mute") {
+      return "mute";
+    }
+    const insideMixerContext = isStrongMixerContext(btn);
+    if (replacedTag && !insideMixerContext) {
+      return null;
+    }
+
+    const hint = getMixerButtonHint(btn);
+    if (!insideMixerContext && CURRENT_TRACK_ONLY_RE.test(hint)) {
+      return null;
+    }
+    const soloHint = MIXER_SOLO_RE.test(hint);
+    const muteHint = MIXER_MUTE_RE.test(hint);
+    if (soloHint && !muteHint) {
+      return "solo";
+    }
+    if (muteHint && !soloHint) {
+      return "mute";
+    }
+
+    // Fallback para botões compactos "S" / "M" lado a lado dentro de cada faixa.
+    const shortText = getMixerShortText(btn);
+    if (shortText === "s" || shortText === "m") {
+      const wantOpposite = shortText === "s" ? "m" : "s";
+      const wantOppositeRe = shortText === "s" ? MIXER_MUTE_RE : MIXER_SOLO_RE;
+      let cur = btn.parentElement;
+      for (let depth = 0; depth < 4 && cur && cur !== document.body; depth += 1) {
+        const siblings = cur.querySelectorAll?.(MIXER_INTERACTIVE_SELECTOR) || [];
+        if (siblings.length >= 2 && siblings.length <= 8) {
+          const hasOpposite = Array.from(siblings).some((other) => {
+            if (other === btn) {
+              return false;
+            }
+            const oText = getMixerShortText(other);
+            if (oText === wantOpposite) {
+              return true;
+            }
+            return wantOppositeRe.test(getMixerButtonHint(other));
+          });
+          if (hasOpposite) {
+            return shortText === "s" ? "solo" : "mute";
+          }
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    return null;
+  }
+
+  function extractPartIdFromDom(el) {
+    if (!el || el.nodeType !== 1) {
+      return null;
+    }
+    for (const attr of [
+      "data-part-id",
+      "data-track-id",
+      "data-part",
+      "data-partid",
+      "data-track",
+      "data-track-part-id"
+    ]) {
+      const raw = el.getAttribute?.(attr);
+      if (raw !== null && raw !== undefined && raw !== "") {
+        const num = Number(raw);
+        if (Number.isFinite(num)) {
+          return num;
+        }
+      }
+    }
+    if (el.id) {
+      const m = el.id.match(/(?:track|part|mixer)[^0-9]{0,16}(\d+)\b/i) || el.id.match(/(\d+)[^0-9]*(?:track|part)\b/i);
+      if (m) {
+        const num = Number(m[1]);
+        if (Number.isFinite(num)) {
+          return num;
+        }
+      }
+    }
+    const link = el.querySelector?.('a[href*="part="], a[href*="-p"]');
+    if (link) {
+      const href = link.getAttribute?.("href") || "";
+      const m = href.match(/[?&]part=(\d+)|-p(\d+)\b/);
+      if (m) {
+        const num = Number(m[1] || m[2]);
+        if (Number.isFinite(num)) {
+          return num;
+        }
+      }
+    }
+    return null;
+  }
+
+  function normalizeTrackName(value) {
+    return String(value || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function getMixerTrackCatalog(snapshot) {
+    const catalog = [];
+    const seen = new Set();
+    const pushTrack = (raw, fallbackId = null) => {
+      const rawId = raw && typeof raw === "object" ? raw.partId ?? raw.trackId ?? raw.id : raw;
+      const pid = Number(rawId ?? fallbackId);
+      if (!Number.isFinite(pid) || seen.has(pid)) {
+        return;
+      }
+      seen.add(pid);
+      catalog.push({
+        partId: pid,
+        name: String(raw?.name || ""),
+        instrument: String(raw?.instrument || "")
+      });
+    };
+
+    const tracksList = Array.isArray(snapshot?.tracksList) ? snapshot.tracksList : [];
+    for (const track of tracksList) {
+      pushTrack(track);
+    }
+
+    const mixerTrackTypes = snapshot?.mixerTrackTypes;
+    if (mixerTrackTypes && typeof mixerTrackTypes === "object") {
+      for (const key of Object.keys(mixerTrackTypes)) {
+        pushTrack({ partId: Number(key), name: "", instrument: "" });
+      }
+    }
+    return catalog;
+  }
+
+  function rowMatchesAnyTrackName(rowText, tracksList) {
+    const normRow = normalizeTrackName(rowText);
+    if (!normRow || !Array.isArray(tracksList) || tracksList.length === 0) {
+      return false;
+    }
+    return tracksList.some((t) => {
+      const name = normalizeTrackName(t?.name);
+      const instr = normalizeTrackName(t?.instrument);
+      return (name && normRow.includes(name)) || (instr && normRow.includes(instr));
+    });
+  }
+
+  function countMixerCandidatesIn(el, candidateSet) {
+    if (!el || el.nodeType !== 1) {
+      return 0;
+    }
+    let count = 0;
+    if (candidateSet.has(el)) {
+      count += 1;
+    }
+    for (const node of el.querySelectorAll?.(MIXER_INTERACTIVE_SELECTOR) || []) {
+      if (candidateSet.has(node)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  function getDirectChildContaining(parentEl, targetEl) {
+    let cur = targetEl;
+    while (cur && cur.parentElement && cur.parentElement !== parentEl) {
+      cur = cur.parentElement;
+    }
+    return cur && cur.parentElement === parentEl ? cur : null;
+  }
+
+  function isRepeatingMixerRowChild(childEl, candidateSet, tracksList) {
+    if (!childEl || childEl.nodeType !== 1 || candidateSet.has(childEl)) {
+      return false;
+    }
+    if (extractPartIdFromDom(childEl) !== null) {
+      return true;
+    }
+    const cCount = countMixerCandidatesIn(childEl, candidateSet);
+    if (cCount <= 0 || cCount > 4) {
+      return false;
+    }
+    if (cCount >= 2) {
+      return true;
+    }
+    return rowMatchesAnyTrackName(childEl.textContent, tracksList);
+  }
+
+  function findMixerTrackRow(btn, candidateSet, tracksList) {
+    let cur = btn.parentElement;
+    let depth = 0;
+    let fallback = null;
+
+    while (
+      cur &&
+      cur.nodeType === 1 &&
+      cur !== document.body &&
+      cur !== document.documentElement &&
+      cur.id !== "root" &&
+      cur.id !== "app" &&
+      cur.id !== "apptab" &&
+      cur.id !== "tablature" &&
+      depth < 10
+    ) {
+      const directChild = getDirectChildContaining(cur, btn);
+      const candCount = countMixerCandidatesIn(cur, candidateSet);
+      if (candCount > 8) {
+        break;
+      }
+
+      // Se este nó contém várias linhas (cada filho com seu próprio Solo/Mute),
+      // a linha correta é o filho direto que contém o botão clicado.
+      let rowLikeChildren = 0;
+      for (const child of Array.from(cur.children || [])) {
+        if (isRepeatingMixerRowChild(child, candidateSet, tracksList)) {
+          rowLikeChildren += 1;
+        }
+      }
+      if (rowLikeChildren >= 2) {
+        if (
+          directChild &&
+          directChild !== cur &&
+          !candidateSet.has(directChild) &&
+          countMixerCandidatesIn(directChild, candidateSet) > 0
+        ) {
+          return directChild;
+        }
+        return fallback || (directChild && !candidateSet.has(directChild) ? directChild : null);
+      }
+
+      if (extractPartIdFromDom(cur) !== null) {
+        return cur;
+      }
+      if (rowMatchesAnyTrackName(cur.textContent, tracksList)) {
+        return cur;
+      }
+
+      // Container de uma única linha (ex.: lista/diálogo com apenas 1 faixa).
+      if (
+        directChild &&
+        directChild !== cur &&
+        !candidateSet.has(directChild) &&
+        candCount >= 2 &&
+        countMixerCandidatesIn(directChild, candidateSet) === candCount &&
+        isStrongMixerContext(cur) &&
+        (extractPartIdFromDom(directChild) !== null ||
+          rowMatchesAnyTrackName(directChild.textContent, tracksList) ||
+          countMixerCandidatesIn(directChild, candidateSet) >= 2)
+      ) {
+        if (!cur.matches?.(MIXER_INTERACTIVE_SELECTOR)) {
+          return directChild;
+        }
+      }
+
+      fallback = cur;
+      cur = cur.parentElement;
+      depth += 1;
+    }
+
+    return fallback;
+  }
+
+  function resolveMixerRowsPartIds(rows, tracksList, api) {
+    const trackList = Array.isArray(tracksList) ? tracksList : [];
+    const validIds = new Set(
+      trackList.map((t) => Number(t?.partId)).filter((n) => Number.isFinite(n))
+    );
+    const isValidId = (id) =>
+      id !== null &&
+      id !== undefined &&
+      Number.isFinite(Number(id)) &&
+      (validIds.size === 0 || validIds.has(Number(id)));
+
+    const usedIds = new Set();
+
+    // Passo 1: sondagem Preact/React + atributos DOM
+    for (const row of rows) {
+      let partId = null;
+      const buttonEls = (row.buttons || []).map((b) => b.el).filter(Boolean);
+      const probeEls = [...buttonEls, row.rowEl].filter(Boolean);
+      if (typeof api?.probeTrackPartId === "function") {
+        for (const probeEl of probeEls) {
+          const probed = api.probeTrackPartId(probeEl);
+          if (isValidId(probed) && !usedIds.has(Number(probed))) {
+            partId = Number(probed);
+            break;
+          }
+        }
+      }
+      if (partId === null) {
+        for (const domEl of [row.rowEl, ...buttonEls]) {
+          const domId = extractPartIdFromDom(domEl);
+          if (isValidId(domId) && !usedIds.has(Number(domId))) {
+            partId = Number(domId);
+            break;
+          }
+        }
+      }
+      if (partId !== null) {
+        row.partId = partId;
+        usedIds.add(partId);
+      }
+    }
+
+    // Passo 2a: correspondência por texto (nome/instrumento da faixa)
+    for (const row of rows) {
+      if (row.partId !== null && row.partId !== undefined) {
+        continue;
+      }
+      const normRow = normalizeTrackName(
+        `${row.rowEl?.textContent || ""} ${(row.buttons || [])
+          .map((b) => (b.el?.textContent || "") + " " + (b.el?.getAttribute?.("aria-label") || "") + " " + (b.el?.getAttribute?.("title") || ""))
+          .join(" ")}`
+      );
+      if (!normRow) {
+        continue;
+      }
+      let bestTrack = null;
+      let bestScore = 0;
+      for (const t of trackList) {
+        const pid = Number(t?.partId);
+        if (!Number.isFinite(pid) || usedIds.has(pid)) {
+          continue;
+        }
+        const tName = normalizeTrackName(t?.name);
+        const tInstr = normalizeTrackName(t?.instrument);
+        let score = 0;
+        if (tName && normRow.includes(tName)) {
+          score = Math.max(score, tName.length + 100);
+        }
+        if (tInstr && normRow.includes(tInstr)) {
+          score = Math.max(score, tInstr.length);
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestTrack = t;
+        }
+      }
+      if (bestTrack) {
+        const pid = Number(bestTrack.partId);
+        row.partId = pid;
+        usedIds.add(pid);
+      }
+    }
+
+    // Passo 2b: fallback posicional para qualquer linha ainda sem partId
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i].partId !== null && rows[i].partId !== undefined) {
+        continue;
+      }
+      const sameIdxPid = Number(trackList[i]?.partId);
+      if (Number.isFinite(sameIdxPid) && !usedIds.has(sameIdxPid)) {
+        rows[i].partId = sameIdxPid;
+        usedIds.add(sameIdxPid);
+        continue;
+      }
+      const nextUnused = trackList.find((t) => {
+        const pid = Number(t?.partId);
+        return Number.isFinite(pid) && !usedIds.has(pid);
+      });
+      if (nextUnused) {
+        const pid = Number(nextUnused.partId);
+        rows[i].partId = pid;
+        usedIds.add(pid);
+      }
+    }
+
+    const trackById = new Map();
+    for (const t of trackList) {
+      const pid = Number(t?.partId);
+      if (Number.isFinite(pid)) {
+        trackById.set(pid, t);
+      }
+    }
+    for (const row of rows) {
+      const meta =
+        row.partId !== null && row.partId !== undefined ? trackById.get(row.partId) : null;
+      row.trackName = meta?.name || meta?.instrument || "";
+    }
   }
 
   function formatMs(ms) {
@@ -351,6 +897,11 @@
       this.nativePanel = null;
       this.controls = [];
       this.replacedMap = new Map();
+      this.mixerButtonsMap = new Map();
+      this.mixerObserver = null;
+      this.mixerSyncRaf = null;
+      this.isApplyingMixerChanges = false;
+      this.lastTracksSignature = "";
       this.settings = null;
       this.theme = null;
       this.api = null;
@@ -368,6 +919,17 @@
       this.toastEl = null;
       this.toastTimer = null;
       this.downloadFeedbackTimer = null;
+      this.structureBtnEl = null;
+      this.structureWrapEl = null;
+      this.structureSidebar =
+        typeof ns.StructureSidebar === "function"
+          ? new ns.StructureSidebar({
+              getApi: () => this.getApi(),
+              onVisibilityChange: () => {
+                this.syncStructureButtonState();
+              }
+            })
+          : null;
 
       this.onDocumentPointerDown = this.onDocumentPointerDown.bind(this);
       this.onDocumentClick = this.onDocumentClick.bind(this);
@@ -389,10 +951,13 @@
 
       this.settings = settings;
       this.refreshExtraction(false);
-      this.theme = sampleNativeTheme(this.nativePanel, this.controls);
+      this.theme = this.samplePanelTheme();
+      this.structureSidebar?.setTheme(this.theme);
       this.ensureApiSubscription();
       this.applyBindings();
+      this.ensureStructureButton();
       this.installInterceptors();
+      this.startObservingMixer();
 
       if (isNewPanel) {
         this.startObservingNativePanel();
@@ -461,6 +1026,17 @@
           detected: true
         });
       }
+      if (
+        this.mixerButtonsMap.size > 0 ||
+        this.controls.some((c) => c.catalogKey === "tracks" || c.catalogKey === "mixer")
+      ) {
+        summaries.push({
+          key: "trackMixer",
+          label: "Mixer de faixas (Solo / Silenciar)",
+          nativeLabel: "Mixer de faixas",
+          detected: true
+        });
+      }
       return summaries;
     }
 
@@ -486,14 +1062,33 @@
         return;
       }
       this.apiSnapshot = api.getSnapshot();
+      this.lastTracksSignature = this.getMixerSnapshotSignature(this.apiSnapshot);
       this.apiUnsubscribe = api.subscribe((snapshot) => {
         this.apiSnapshot = snapshot;
         this.syncReplacedButtonStates();
+        const tracksSig = this.getMixerSnapshotSignature(snapshot);
+        if (tracksSig !== this.lastTracksSignature) {
+          this.lastTracksSignature = tracksSig;
+          this.syncMixerButtons();
+        } else {
+          this.syncMixerButtonStates();
+        }
         this.updatePopoverUI();
+        this.structureSidebar?.handleSnapshot(snapshot);
+      });
+    }
+
+    getMixerSnapshotSignature(snapshot) {
+      return JSON.stringify({
+        tracks: snapshot?.tracksList || [],
+        keys: Object.keys(snapshot?.mixerTrackTypes || {}),
+        currentPartId: snapshot?.currentPartId ?? null
       });
     }
 
     applyBindings() {
+      this.syncMixerButtons();
+
       const disabledMap = this.settings?.disabledOverrides || {};
       const nextMap = new Map();
 
@@ -504,13 +1099,16 @@
         if (disabledMap[ctrl.catalogKey]) {
           continue;
         }
+        if (this.mixerButtonsMap.has(ctrl.nativeEl)) {
+          continue;
+        }
         if (ctrl.nativeEl?.isConnected) {
           nextMap.set(ctrl.nativeEl, ctrl);
         }
       }
 
       for (const prevEl of this.replacedMap.keys()) {
-        if (!nextMap.has(prevEl)) {
+        if (!nextMap.has(prevEl) && !this.mixerButtonsMap.has(prevEl)) {
           clearReplacedAttributes(prevEl);
           if (this.popoverAnchorEl === prevEl) {
             if (this.toastTimer !== null) {
@@ -557,6 +1155,331 @@
       }
 
       this.syncReplacedButtonStates();
+      this.ensureStructureButton();
+    }
+
+    samplePanelTheme() {
+      if (!this.nativePanel?.isConnected) {
+        return this.theme;
+      }
+      const primaryKeys = new Set(["play", "loop", "metronome", "countin", "speed"]);
+      const sampleCtrls = this.controls.filter(
+        (ctrl) => primaryKeys.has(ctrl.catalogKey) && this.isVisibleControlEl(ctrl.nativeEl)
+      );
+      return sampleNativeTheme(
+        this.nativePanel,
+        sampleCtrls.length > 0 ? sampleCtrls : this.controls
+      );
+    }
+
+    isVisibleControlEl(el) {
+      if (!el || !el.isConnected) {
+        return false;
+      }
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") {
+        return false;
+      }
+      const rect = el.getBoundingClientRect();
+      return rect.width >= 12 && rect.height >= 12;
+    }
+
+    pickReferenceNativeButton() {
+      const PRIMARY_KEYS = ["countin", "metronome", "loop", "speed", "play"];
+      const CORE_PREFERENCE = [
+        "countin",
+        "metronome",
+        "loop",
+        "speed",
+        "play",
+        "solo",
+        "mute",
+        "restart"
+      ];
+      const primarySet = new Set(PRIMARY_KEYS);
+      const coreSet = new Set(CORE_PREFERENCE);
+
+      const visibleCtrls = this.controls.filter((ctrl) => this.isVisibleControlEl(ctrl.nativeEl));
+      if (visibleCtrls.length === 0) {
+        return null;
+      }
+
+      // Prefer the last visible primary control (countin/metronome/loop/speed/play) in DOM order
+      const visiblePrimary = visibleCtrls.filter((ctrl) => primarySet.has(ctrl.catalogKey));
+      if (visiblePrimary.length > 0) {
+        // Check if multiple primary controls share a container; pick the last one in that group
+        const primaryEls = new Set(visiblePrimary.map((c) => c.nativeEl));
+        let bestGroup = null;
+        let bestCount = 0;
+
+        for (const ctrl of visiblePrimary) {
+          let cur = ctrl.nativeEl.parentElement;
+          while (cur && cur !== this.nativePanel && this.nativePanel?.contains(cur)) {
+            const count = Array.from(primaryEls).filter((el) => cur.contains(el)).length;
+            if (count >= 2 && (count > bestCount || (count === bestCount && bestGroup?.contains(cur)))) {
+              bestGroup = cur;
+              bestCount = count;
+              break;
+            }
+            cur = cur.parentElement;
+          }
+        }
+
+        if (bestGroup) {
+          const inGroup = visiblePrimary.filter((ctrl) => bestGroup.contains(ctrl.nativeEl));
+          if (inGroup.length > 0) {
+            return inGroup[inGroup.length - 1].nativeEl;
+          }
+        }
+        return visiblePrimary[visiblePrimary.length - 1].nativeEl;
+      }
+
+      // Fallback: any visible core control by preference
+      for (const key of CORE_PREFERENCE) {
+        const found = visibleCtrls.find((ctrl) => ctrl.catalogKey === key && coreSet.has(ctrl.catalogKey));
+        if (found) {
+          return found.nativeEl;
+        }
+      }
+
+      // Last resort: last visible control
+      return visibleCtrls[visibleCtrls.length - 1].nativeEl;
+    }
+
+    resolveStructureInsertionPoint(refEl) {
+      if (!this.nativePanel || !this.nativePanel.isConnected) {
+        return null;
+      }
+      if (!refEl || !this.nativePanel.contains(refEl)) {
+        return { parent: this.nativePanel, anchorChild: null, useWrapper: false };
+      }
+
+      const CORE_KEYS = new Set([
+        "countin",
+        "metronome",
+        "loop",
+        "speed",
+        "play",
+        "solo",
+        "mute",
+        "restart"
+      ]);
+      const visibleCtrls = this.controls.filter((ctrl) => this.isVisibleControlEl(ctrl.nativeEl));
+      const visibleCoreCtrls = visibleCtrls.filter((ctrl) => CORE_KEYS.has(ctrl.catalogKey));
+
+      // Walk up from refEl while inside nativePanel to find the first ancestor
+      // that contains at least 2 visible controls (preferring 2+ core controls).
+      let firstTwoVisible = null;
+      let firstTwoCore = null;
+      let prev = refEl;
+      let cur = refEl.parentElement;
+
+      while (cur && this.nativePanel.contains(cur)) {
+        const visibleCount = visibleCtrls.filter((ctrl) => cur.contains(ctrl.nativeEl)).length;
+        const coreCount = visibleCoreCtrls.filter((ctrl) => cur.contains(ctrl.nativeEl)).length;
+
+        if (!firstTwoVisible && visibleCount >= 2) {
+          firstTwoVisible = { parent: cur, anchorChild: prev };
+        }
+        if (!firstTwoCore && coreCount >= 2) {
+          firstTwoCore = { parent: cur, anchorChild: prev };
+          break;
+        }
+        if (cur === this.nativePanel) {
+          break;
+        }
+        prev = cur;
+        cur = cur.parentElement;
+      }
+
+      const chosen = firstTwoCore || firstTwoVisible || { parent: this.nativePanel, anchorChild: null };
+      if (!chosen.anchorChild) {
+        // Compute direct child of chosen.parent that equals or contains refEl
+        let direct = refEl;
+        while (direct && direct.parentElement && direct.parentElement !== chosen.parent) {
+          direct = direct.parentElement;
+        }
+        if (direct && direct.parentElement === chosen.parent) {
+          chosen.anchorChild = direct;
+        }
+      }
+
+      const useWrapper = Boolean(chosen.anchorChild && chosen.anchorChild !== refEl);
+      return {
+        parent: chosen.parent,
+        anchorChild: chosen.anchorChild,
+        useWrapper
+      };
+    }
+
+    syncStructureButtonThemeAndSize(refEl) {
+      const btn = this.structureBtnEl;
+      if (!btn || !btn.isConnected) {
+        return;
+      }
+      if (this.theme) {
+        btn.setAttribute("data-theme", this.theme.theme);
+        btn.style.setProperty("--sh-text", this.theme.text);
+        btn.style.setProperty("--sh-btn-radius", this.theme.btnRadius);
+      }
+
+      if (refEl && refEl.isConnected) {
+        const refRect = refEl.getBoundingClientRect();
+        const refStyle = window.getComputedStyle(refEl);
+        const w = Math.round(refRect.width || parseFloat(refStyle.width) || 36);
+        const h = Math.round(refRect.height || parseFloat(refStyle.height) || 36);
+        const clampedW = Math.max(30, Math.min(56, w));
+        const clampedH = Math.max(30, Math.min(56, h));
+        btn.style.width = `${clampedW}px`;
+        btn.style.height = `${clampedH}px`;
+        if (refStyle.borderRadius && refStyle.borderRadius !== "0px") {
+          btn.style.borderRadius = refStyle.borderRadius;
+        }
+      } else {
+        btn.style.width = "36px";
+        btn.style.height = "36px";
+      }
+    }
+
+    syncStructureButtonState() {
+      const btn = this.structureBtnEl;
+      if (!btn || !btn.isConnected) {
+        return;
+      }
+      const open = Boolean(this.structureSidebar?.isOpen?.());
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      setAttrIfChanged(btn, "data-sh-sidebar-open", open ? "true" : null);
+    }
+
+    ensureStructureButton() {
+      if (!this.nativePanel || !this.nativePanel.isConnected || !this.structureSidebar) {
+        return;
+      }
+      const refEl = this.pickReferenceNativeButton();
+      const target = this.resolveStructureInsertionPoint(refEl);
+      if (!target || !target.parent) {
+        return;
+      }
+
+      const mountNode = this.structureWrapEl || this.structureBtnEl;
+      const alreadyCorrectParent = Boolean(
+        mountNode && mountNode.isConnected && mountNode.parentElement === target.parent
+      );
+      const alreadyCorrectSibling = Boolean(
+        alreadyCorrectParent &&
+          (!target.anchorChild || mountNode.previousElementSibling === target.anchorChild)
+      );
+      const alreadyCorrectWrapper = Boolean(
+        target.useWrapper ? this.structureWrapEl === mountNode : !this.structureWrapEl
+      );
+
+      if (alreadyCorrectParent && alreadyCorrectSibling && alreadyCorrectWrapper) {
+        this.syncStructureButtonThemeAndSize(refEl);
+        this.syncStructureButtonState();
+        if (this.structureSidebar.isOpen()) {
+          this.structureSidebar.setTheme(this.theme);
+          this.structureSidebar.updatePosition(this.nativePanel);
+        }
+        return;
+      }
+
+      // Remove existing button/wrapper cleanly before reinserting/repositioning
+      if (this.structureWrapEl) {
+        this.structureWrapEl.remove();
+        this.structureWrapEl = null;
+      }
+      if (this.structureBtnEl) {
+        this.structureBtnEl.remove();
+        this.structureBtnEl = null;
+      }
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "sh-structure-btn";
+      btn.setAttribute("data-sh-injected", "structure");
+      btn.setAttribute("title", "Estrutura da música (seções e repetições)");
+      btn.setAttribute("aria-label", "Estrutura da música");
+      btn.setAttribute("aria-expanded", "false");
+      btn.setAttribute("aria-controls", "sh-structure-sidebar");
+
+      const icon = ns.createBuiltinIconSvg
+        ? ns.createBuiltinIconSvg("structure", document)
+        : null;
+      if (icon) {
+        btn.appendChild(icon);
+      } else {
+        btn.textContent = "≡";
+      }
+
+      this.structureBtnEl = btn;
+
+      let nodeToInsert = btn;
+      if (target.useWrapper) {
+        const wrap = document.createElement("div");
+        wrap.className = "sh-injected-btn-wrap";
+        wrap.setAttribute("data-sh-injected", "structure");
+        wrap.appendChild(btn);
+        this.structureWrapEl = wrap;
+        nodeToInsert = wrap;
+      }
+
+      if (target.anchorChild && target.anchorChild.parentElement === target.parent) {
+        target.parent.insertBefore(nodeToInsert, target.anchorChild.nextSibling);
+      } else {
+        const children = Array.from(target.parent.children || []).filter(
+          (child) => !child.hasAttribute?.("data-sh-injected")
+        );
+        const last = children.length > 0 ? children[children.length - 1] : null;
+        const lastIsHandle =
+          last &&
+          (ns.isPanelHandle?.(last) ||
+            last.id === "controls-panel-handle" ||
+            Boolean(last.querySelector?.("#controls-panel-handle")));
+        if (lastIsHandle) {
+          target.parent.insertBefore(nodeToInsert, last);
+        } else {
+          target.parent.appendChild(nodeToInsert);
+        }
+      }
+
+      this.syncStructureButtonThemeAndSize(refEl);
+      this.syncStructureButtonState();
+      if (this.structureSidebar.isOpen()) {
+        this.structureSidebar.setTheme(this.theme);
+        this.structureSidebar.updatePosition(this.nativePanel);
+      }
+    }
+
+    isStructureButtonTarget(target) {
+      if (!this.structureBtnEl || !target) {
+        return false;
+      }
+      const el = target.nodeType === 1 ? target : target.parentElement;
+      if (!el) {
+        return false;
+      }
+      return this.structureBtnEl === el || this.structureBtnEl.contains(el);
+    }
+
+    isInsideStructureSidebar(target) {
+      if (!target) {
+        return false;
+      }
+      const el = target.nodeType === 1 ? target : target.parentElement;
+      return Boolean(el?.closest?.("#sh-structure-sidebar"));
+    }
+
+    toggleStructureSidebar() {
+      if (!this.structureSidebar) {
+        return;
+      }
+      this.ensureApiSubscription();
+      if (this.nativePanel?.isConnected) {
+        this.theme = this.samplePanelTheme();
+      }
+      this.structureSidebar.setTheme(this.theme);
+      this.structureSidebar.toggle(this.nativePanel);
+      this.syncStructureButtonState();
     }
 
     syncReplacedButtonStates() {
@@ -648,7 +1571,23 @@
       if (event.button !== undefined && event.button !== 0) {
         return;
       }
-      if (this.popoverEl?.contains(event.target)) {
+      if (this.popoverEl?.contains(event.target) || this.isInsideStructureSidebar(event.target)) {
+        return;
+      }
+
+      if (this.isStructureButtonTarget(event.target)) {
+        if (this.popoverOpen) {
+          this.closePopover();
+        }
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        return;
+      }
+
+      const mixerEntry = this.lookupMixerEntry(event.target, true);
+      if (mixerEntry) {
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         return;
       }
 
@@ -682,7 +1621,28 @@
     }
 
     onDocumentClick(event) {
-      if (this.popoverEl?.contains(event.target)) {
+      if (this.popoverEl?.contains(event.target) || this.isInsideStructureSidebar(event.target)) {
+        return;
+      }
+
+      if (this.isStructureButtonTarget(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.toggleStructureSidebar();
+        return;
+      }
+
+      const mixerEntry = this.lookupMixerEntry(event.target, true);
+      if (mixerEntry) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.runApiAction((api) =>
+          mixerEntry.kind === "solo"
+            ? api.toggleSolo(mixerEntry.partId)
+            : api.toggleMute(mixerEntry.partId)
+        );
         return;
       }
 
@@ -698,29 +1658,63 @@
     }
 
     onDocumentKeyDown(event) {
-      if (event.key === "Escape" && this.popoverOpen) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (this.toastTimer !== null) {
-        window.clearTimeout(this.toastTimer);
-        this.toastTimer = null;
-      }
-      if (this.downloadFeedbackTimer !== null) {
-        window.clearTimeout(this.downloadFeedbackTimer);
-        this.downloadFeedbackTimer = null;
-      }
-      if (this.toastEl) {
-        this.toastEl.remove();
-        this.toastEl = null;
-      }
-      this.closePopover();
-        return;
+      if (event.key === "Escape") {
+        if (this.popoverOpen) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (this.toastTimer !== null) {
+            window.clearTimeout(this.toastTimer);
+            this.toastTimer = null;
+          }
+          if (this.downloadFeedbackTimer !== null) {
+            window.clearTimeout(this.downloadFeedbackTimer);
+            this.downloadFeedbackTimer = null;
+          }
+          if (this.toastEl) {
+            this.toastEl.remove();
+            this.toastEl = null;
+          }
+          this.closePopover();
+          return;
+        }
+        if (
+          this.structureSidebar?.isOpen() &&
+          (this.isInsideStructureSidebar(document.activeElement) ||
+            document.activeElement === this.structureBtnEl)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.structureSidebar.close();
+          this.syncStructureButtonState();
+          return;
+        }
       }
 
       if (event.key !== "Enter" && event.key !== " ") {
         return;
       }
-      if (this.popoverEl?.contains(event.target)) {
+      if (this.popoverEl?.contains(event.target) || this.isInsideStructureSidebar(event.target)) {
+        return;
+      }
+
+      if (this.isStructureButtonTarget(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.toggleStructureSidebar();
+        return;
+      }
+
+      const mixerEntry = this.lookupMixerEntry(event.target, true);
+      if (mixerEntry) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.runApiAction((api) =>
+          mixerEntry.kind === "solo"
+            ? api.toggleSolo(mixerEntry.partId)
+            : api.toggleMute(mixerEntry.partId)
+        );
         return;
       }
 
@@ -736,7 +1730,18 @@
     }
 
     onSuppressNativeHover(event) {
-      if (this.popoverEl?.contains(event.target)) {
+      if (this.popoverEl?.contains(event.target) || this.isInsideStructureSidebar(event.target)) {
+        return;
+      }
+      if (this.isStructureButtonTarget(event.target)) {
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        return;
+      }
+      const mixerEntry = this.lookupMixerEntry(event.target, false);
+      if (mixerEntry) {
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         return;
       }
       const entry = this.lookupReplacedEntry(event.target, false);
@@ -752,6 +1757,9 @@
     onViewportChange() {
       if (this.popoverOpen) {
         this.positionPopover();
+      }
+      if (this.structureSidebar?.isOpen()) {
+        this.structureSidebar.updatePosition(this.nativePanel);
       }
     }
 
@@ -963,8 +1971,319 @@
 
       this.apiSnapshot = api.getSnapshot();
       this.syncReplacedButtonStates();
+      this.syncMixerButtonStates();
       this.updatePopoverUI();
       return Boolean(outcome);
+    }
+
+    syncMixerButtons() {
+      const disabledMap = this.settings?.disabledOverrides || {};
+      if (disabledMap.trackMixer || (disabledMap.solo && disabledMap.mute)) {
+        this.isApplyingMixerChanges = true;
+        try {
+          for (const prevEl of this.mixerButtonsMap.keys()) {
+            clearReplacedAttributes(prevEl);
+          }
+          this.mixerButtonsMap.clear();
+        } finally {
+          this.isApplyingMixerChanges = false;
+        }
+        return;
+      }
+
+      const body = document.body;
+      if (!body || typeof body.querySelectorAll !== "function") {
+        return;
+      }
+
+      const api = this.getApi();
+      const snapshot = this.apiSnapshot || api?.getSnapshot?.() || null;
+      const catalog = getMixerTrackCatalog(snapshot);
+
+      const rawButtons = Array.from(body.querySelectorAll(MIXER_BUTTON_QUERY_SELECTOR));
+      const candidates = [];
+      const candidateSet = new Set();
+
+      for (const btn of rawButtons) {
+        if (!btn || !btn.isConnected) {
+          continue;
+        }
+        if (btn.closest?.(EXTENSION_UI_SELECTOR)) {
+          continue;
+        }
+        // Os botões de Solo/Mute da faixa atual ficam no painel principal; só
+        // tratamos como mixer o que estiver em um diálogo/lista de faixas.
+        if (this.nativePanel?.contains(btn) && !isStrongMixerContext(btn)) {
+          continue;
+        }
+        if (!looksLikeMixerButtonElement(btn)) {
+          continue;
+        }
+        const style = window.getComputedStyle(btn);
+        if (style.display === "none" || style.visibility === "hidden") {
+          continue;
+        }
+        const rect = btn.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+          continue;
+        }
+        if (rect.width > 320 || rect.height > 180) {
+          continue;
+        }
+        const kind = classifyMixerTrackButton(btn);
+        if (!kind) {
+          continue;
+        }
+        candidates.push({ el: btn, kind });
+        candidateSet.add(btn);
+      }
+
+      const rowsByEl = new Map();
+
+      for (const cand of candidates) {
+        const rowEl = findMixerTrackRow(cand.el, candidateSet, catalog);
+        if (!rowEl) {
+          continue;
+        }
+        let row = rowsByEl.get(rowEl);
+        if (!row) {
+          row = { rowEl, buttons: [], partId: null, trackName: "" };
+          rowsByEl.set(rowEl, row);
+        }
+        row.buttons.push(cand);
+      }
+
+      const rows = Array.from(rowsByEl.values()).filter((row) => {
+        const hasSolo = row.buttons.some((b) => b.kind === "solo");
+        const hasMute = row.buttons.some((b) => b.kind === "mute");
+        const inMixerContext =
+          isStrongMixerContext(row.rowEl) ||
+          row.buttons.some((b) => isStrongMixerContext(b.el));
+        const matchesTrack = rowMatchesAnyTrackName(row.rowEl?.textContent, catalog);
+        return inMixerContext || (hasSolo && hasMute) || matchesTrack;
+      });
+
+      rows.sort((a, b) => {
+        if (!a.rowEl || !b.rowEl || a.rowEl === b.rowEl) {
+          return 0;
+        }
+        const pos = a.rowEl.compareDocumentPosition(b.rowEl);
+        return pos & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+      });
+
+      resolveMixerRowsPartIds(rows, catalog, api);
+
+      const nextMixerMap = new Map();
+      for (const row of rows) {
+        if (row.partId === null || row.partId === undefined || !Number.isFinite(row.partId)) {
+          continue;
+        }
+        for (const cand of row.buttons) {
+          if (disabledMap[cand.kind]) {
+            continue;
+          }
+          nextMixerMap.set(cand.el, {
+            kind: cand.kind,
+            partId: row.partId,
+            trackName: row.trackName || ""
+          });
+        }
+      }
+
+      this.isApplyingMixerChanges = true;
+      try {
+        for (const prevEl of this.mixerButtonsMap.keys()) {
+          if (!nextMixerMap.has(prevEl)) {
+            clearReplacedAttributes(prevEl);
+          }
+        }
+        this.mixerButtonsMap = nextMixerMap;
+        this.syncMixerButtonStates();
+      } finally {
+        this.isApplyingMixerChanges = false;
+      }
+    }
+
+    syncMixerButtonStates() {
+      const api = this.getApi();
+      const snapshot = this.apiSnapshot || api?.getSnapshot?.() || null;
+      const available = Boolean(snapshot?.available);
+      const mixerTrackTypes = snapshot?.mixerTrackTypes || {};
+
+      this.isApplyingMixerChanges = true;
+      try {
+        for (const [el, info] of this.mixerButtonsMap.entries()) {
+          if (!el.isConnected) {
+            continue;
+          }
+          const label =
+            info.kind === "solo"
+              ? info.trackName
+                ? `Solo — ${info.trackName}`
+                : "Solo"
+              : info.trackName
+                ? `Silenciar — ${info.trackName}`
+                : "Silenciar";
+
+          setAttrIfChanged(
+            el,
+            "data-sh-replaced",
+            info.kind === "solo" ? "mixer-solo" : "mixer-mute"
+          );
+          setAttrIfChanged(el, "data-sh-part-id", String(info.partId));
+          normalizeNativeButtonAttributes(el, { label });
+
+          const trackType = mixerTrackTypes[String(info.partId)] || "none";
+          const isActive = available && trackType === info.kind;
+          const nativeActive = ns.isNativeControlActive ? ns.isNativeControlActive(el) : false;
+          setAttrIfChanged(el, "data-sh-active", isActive && !nativeActive ? "true" : null);
+        }
+      } finally {
+        this.isApplyingMixerChanges = false;
+      }
+    }
+
+    findMixerButtonFromTarget(start) {
+      if (!start || start.nodeType !== 1) {
+        return null;
+      }
+
+      const closest = start.closest?.(MIXER_BUTTON_QUERY_SELECTOR);
+      if (
+        closest &&
+        closest.isConnected &&
+        looksLikeMixerButtonElement(closest) &&
+        classifyMixerTrackButton(closest)
+      ) {
+        return closest;
+      }
+
+      let cur = start;
+      for (let depth = 0; depth < 8 && cur && cur.nodeType === 1; depth += 1) {
+        if (
+          !cur.closest?.(EXTENSION_UI_SELECTOR) &&
+          looksLikeMixerButtonElement(cur) &&
+          !cur.matches?.('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') &&
+          classifyMixerTrackButton(cur)
+        ) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+
+    lookupMixerEntry(target, allowSyncRefresh = false) {
+      if (!target) {
+        return null;
+      }
+      const start = target.nodeType === 1 ? target : target.parentElement;
+      if (!start || start.closest?.(EXTENSION_UI_SELECTOR)) {
+        return null;
+      }
+
+      let cur = start;
+      for (let depth = 0; depth < 8 && cur && cur.nodeType === 1; depth += 1) {
+        const entry = this.mixerButtonsMap.get(cur);
+        if (entry) {
+          return entry;
+        }
+        cur = cur.parentElement;
+      }
+
+      if (!allowSyncRefresh) {
+        return null;
+      }
+
+      const btn = this.findMixerButtonFromTarget(start);
+      if (
+        !btn ||
+        !btn.isConnected ||
+        btn.closest?.(EXTENSION_UI_SELECTOR) ||
+        this.replacedMap.has(btn)
+      ) {
+        return null;
+      }
+      if (this.nativePanel?.contains(btn) && !isStrongMixerContext(btn)) {
+        return null;
+      }
+
+      this.syncMixerButtons();
+      return this.mixerButtonsMap.get(btn) || null;
+    }
+
+    scheduleMixerSync() {
+      if (this.mixerSyncRaf !== null) {
+        return;
+      }
+      this.mixerSyncRaf = window.requestAnimationFrame(() => {
+        this.mixerSyncRaf = null;
+        if (!this.nativePanel?.isConnected) {
+          return;
+        }
+        this.syncMixerButtons();
+      });
+    }
+
+    startObservingMixer() {
+      if (this.mixerObserver || typeof MutationObserver !== "function" || !document.body) {
+        return;
+      }
+      this.mixerObserver = new MutationObserver((mutations) => {
+        if (this.isApplyingMixerChanges) {
+          return;
+        }
+        const relevant = mutations.some((m) => {
+          if (m.type === "attributes" && m.attributeName?.startsWith("data-sh-")) {
+            return false;
+          }
+          const targetEl = m.target?.nodeType === 1 ? m.target : m.target?.parentElement;
+          if (!targetEl || targetEl.closest?.(EXTENSION_UI_SELECTOR)) {
+            return false;
+          }
+          if (m.type === "childList") {
+            return true;
+          }
+          if (targetEl === document.body || targetEl === document.documentElement) {
+            return false;
+          }
+          return Boolean(
+            targetEl.matches?.(STRONG_MIXER_CONTEXT_SELECTOR) ||
+              targetEl.closest?.(STRONG_MIXER_CONTEXT_SELECTOR) ||
+              targetEl.matches?.(MIXER_INTERACTIVE_SELECTOR) ||
+              targetEl.querySelector?.(MIXER_BUTTON_QUERY_SELECTOR)
+          );
+        });
+        if (!relevant) {
+          return;
+        }
+        this.scheduleMixerSync();
+      });
+      this.mixerObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [
+          "class",
+          "style",
+          "hidden",
+          "aria-hidden",
+          "aria-expanded",
+          "open",
+          "data-state"
+        ]
+      });
+    }
+
+    stopObservingMixer() {
+      if (this.mixerObserver) {
+        this.mixerObserver.disconnect();
+        this.mixerObserver = null;
+      }
+      if (this.mixerSyncRaf !== null) {
+        window.cancelAnimationFrame(this.mixerSyncRaf);
+        this.mixerSyncRaf = null;
+      }
     }
 
     applyThemeVariables(el) {
@@ -985,7 +2304,7 @@
     openControlPopover(ctrl) {
       this.ensureApiSubscription();
       if (this.nativePanel?.isConnected) {
-        this.theme = sampleNativeTheme(this.nativePanel, this.controls);
+        this.theme = this.samplePanelTheme();
       }
 
       this.popoverOpen = true;
@@ -1341,9 +2660,13 @@
           return;
         }
         this.refreshExtraction(true);
-        this.theme = sampleNativeTheme(this.nativePanel, this.controls);
+        this.theme = this.samplePanelTheme();
         if (this.popoverEl) {
           this.applyThemeVariables(this.popoverEl);
+        }
+        this.structureSidebar?.setTheme(this.theme);
+        if (this.structureSidebar?.isOpen()) {
+          this.structureSidebar.updatePosition(this.nativePanel);
         }
         this.applyBindings();
       });
@@ -1357,10 +2680,28 @@
         return;
       }
       this.nativeObserver = new MutationObserver((mutations) => {
-        const onlyOwnAttrs = mutations.every(
-          (m) => m.type === "attributes" && m.attributeName?.startsWith("data-sh-")
-        );
-        if (onlyOwnAttrs) {
+        const onlyOwn = mutations.every((m) => {
+          if (m.type === "attributes" && m.attributeName?.startsWith("data-sh-")) {
+            return true;
+          }
+          const targetEl = m.target?.nodeType === 1 ? m.target : m.target?.parentElement;
+          if (targetEl?.closest?.("[data-sh-injected]")) {
+            return true;
+          }
+          if (m.type === "childList") {
+            const nodes = [...Array.from(m.addedNodes || []), ...Array.from(m.removedNodes || [])];
+            if (
+              nodes.length > 0 &&
+              nodes.every(
+                (node) => node?.nodeType === 1 && node.hasAttribute?.("data-sh-injected")
+              )
+            ) {
+              return true;
+            }
+          }
+          return false;
+        });
+        if (onlyOwn) {
           return;
         }
         this.scheduleNativeSync();
@@ -1375,6 +2716,7 @@
 
     destroy() {
       this.removeInterceptors();
+      this.stopObservingMixer();
       if (this.apiUnsubscribe) {
         this.apiUnsubscribe();
         this.apiUnsubscribe = null;
@@ -1400,7 +2742,20 @@
         this.toastEl = null;
       }
       this.closePopover();
+      this.structureSidebar?.destroy();
+      if (this.structureWrapEl) {
+        this.structureWrapEl.remove();
+        this.structureWrapEl = null;
+      }
+      if (this.structureBtnEl) {
+        this.structureBtnEl.remove();
+        this.structureBtnEl = null;
+      }
 
+      for (const el of this.mixerButtonsMap.keys()) {
+        clearReplacedAttributes(el);
+      }
+      this.mixerButtonsMap.clear();
       for (const el of this.replacedMap.keys()) {
         clearReplacedAttributes(el);
       }

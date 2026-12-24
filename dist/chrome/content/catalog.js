@@ -208,7 +208,16 @@
       return "";
     }
     const parts = [];
-    const attrs = ["id", "aria-label", "title", "data-testid", "data-cy", "name"];
+    const attrs = [
+      "id",
+      "aria-label",
+      "title",
+      "data-testid",
+      "data-cy",
+      "name",
+      "data-tooltip",
+      "data-tooltip-content"
+    ];
     for (const attr of attrs) {
       const val = normalizeText(el.getAttribute?.(attr));
       if (val) {
@@ -222,7 +231,14 @@
     if (parent && parent.tagName !== "BODY" && parent.tagName !== "HTML") {
       const siblingInteractives = parent.querySelectorAll?.('button, [role="button"], a[href]');
       if (siblingInteractives && siblingInteractives.length === 1) {
-        for (const attr of ["id", "aria-label", "title", "data-testid"]) {
+        for (const attr of [
+          "id",
+          "aria-label",
+          "title",
+          "data-testid",
+          "data-tooltip",
+          "data-tooltip-content"
+        ]) {
           const pVal = normalizeText(parent.getAttribute?.(attr));
           if (pVal) {
             parts.push(pVal);
@@ -783,6 +799,14 @@
       { tag: "circle", attrs: { cx: "12", cy: "12", r: "3", fill: "none", stroke: "currentColor", "stroke-width": "2" } },
       { tag: "path", attrs: { d: "M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round" } }
     ],
+    structure: [
+      { tag: "circle", attrs: { cx: "4.5", cy: "6.5", r: "1.6", fill: "currentColor" } },
+      { tag: "line", attrs: { x1: "9", y1: "6.5", x2: "20.5", y2: "6.5", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round" } },
+      { tag: "circle", attrs: { cx: "4.5", cy: "12", r: "1.6", fill: "currentColor" } },
+      { tag: "line", attrs: { x1: "9", y1: "12", x2: "20.5", y2: "12", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round" } },
+      { tag: "circle", attrs: { cx: "4.5", cy: "17.5", r: "1.6", fill: "currentColor" } },
+      { tag: "line", attrs: { x1: "9", y1: "17.5", x2: "20.5", y2: "17.5", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round" } }
+    ],
     default: [
       { tag: "circle", attrs: { cx: "8", cy: "8", r: "2", fill: "currentColor" } },
       { tag: "circle", attrs: { cx: "16", cy: "8", r: "2", fill: "currentColor" } },
@@ -942,6 +966,7 @@
     { key: "countin", label: "Contagem inicial" },
     { key: "solo", label: "Solo (faixa atual)" },
     { key: "mute", label: "Silenciar faixa atual" },
+    { key: "trackMixer", label: "Mixer de faixas (Solo / Silenciar)" },
     { key: "download", label: "Baixar tablatura (.gp)" },
     { key: "print", label: "Imprimir tablatura" }
   ];

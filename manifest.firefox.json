@@ -57,6 +57,8 @@
         "content/gp-exporter.js",
         "content/songsterr-api.js",
         "content/popup-blocker.js",
+        "content/song-structure.js",
+        "content/structure-sidebar.js",
         "content/panel-ui.js",
         "content/content.js"
       ],

@@ -7,6 +7,7 @@ const REPLACEABLE_CONTROLS = [
   { key: "countin", label: "Contagem inicial" },
   { key: "solo", label: "Solo (faixa atual)" },
   { key: "mute", label: "Silenciar faixa atual" },
+  { key: "trackMixer", label: "Mixer de faixas (Solo / Silenciar)" },
   { key: "download", label: "Baixar tablatura (.gp)" },
   { key: "print", label: "Imprimir tablatura" }
 ];

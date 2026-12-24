@@ -145,14 +145,14 @@
     const target = mutation.target;
     if (
       target?.nodeType === 1 &&
-      target.closest?.("#sh-control-popover, #sh-export-toast, .sh-picker-ui, .sh-download-link")
+      target.closest?.("#sh-control-popover, #sh-export-toast, #sh-structure-sidebar, #sh-structure-btn, [data-sh-injected], .sh-picker-ui, .sh-download-link")
     ) {
       return true;
     }
     if (
       target?.nodeType === 3 &&
       target.parentElement?.closest?.(
-        "#sh-control-popover, #sh-export-toast, .sh-picker-ui, .sh-download-link"
+        "#sh-control-popover, #sh-export-toast, #sh-structure-sidebar, #sh-structure-btn, [data-sh-injected], .sh-picker-ui, .sh-download-link"
       )
     ) {
       return true;

@@ -15,7 +15,7 @@
     let depth = 0;
 
     while (current && current !== document.body && current !== document.documentElement && depth < 7) {
-      if (current.closest?.("#sh-control-popover, .sh-picker-ui")) {
+      if (current.closest?.("#sh-control-popover, #sh-structure-sidebar, #sh-structure-btn, [data-sh-injected], .sh-picker-ui")) {
         return null;
       }
       const rect = current.getBoundingClientRect();
@@ -37,7 +37,7 @@
       depth += 1;
     }
 
-    if (target.closest?.("#sh-control-popover, .sh-picker-ui")) {
+    if (target.closest?.("#sh-control-popover, #sh-structure-sidebar, #sh-structure-btn, [data-sh-injected], .sh-picker-ui")) {
       return null;
     }
 
