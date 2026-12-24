@@ -52,6 +52,31 @@ html[data-sh-popup-blocked="true"] #tablature use.sh-playhead-active {
   pointer-events: auto !important;
 }
 
+/* Remove cadeados/indicadores de bloqueio dos controles já habilitados pela extensão */
+[data-sh-replaced] [class*="padlock" i],
+[data-sh-replaced] [class*="cadeado" i],
+[data-sh-replaced] [data-lock],
+[data-sh-lock-hidden="true"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  pointer-events: none !important;
+}
+
+[data-sh-lock-pseudo-hidden="true"]::before,
+[data-sh-lock-pseudo-hidden="true"]::after {
+  content: none !important;
+  display: none !important;
+  background-image: none !important;
+}
+
 [data-sh-replaced][data-sh-loop-partial="true"] {
   box-shadow: inset 0 -2px 0 #f59e0b !important;
 }

@@ -324,10 +324,212 @@
     }
   }
 
+  const LOCK_ICON_HINT_RE =
+    /(?:^|\s)(?:un)?lock(?:ed)?(?:\s|$)|padlock|cadeado|lacre|(?:^|\s)(?:plus|premium|pro)(?:\s+(?:icon|badge|lock|tag|feature|only|plan))?(?:\s|$)/i;
+
+  const LOCK_ICON_HINT_ATTRS = [
+    "class",
+    "id",
+    "aria-label",
+    "title",
+    "data-icon",
+    "data-testid",
+    "data-cy",
+    "data-tooltip",
+    "data-tooltip-content",
+    "data-name",
+    "data-state",
+    "href",
+    "xlink:href",
+    "src"
+  ];
+
+  const CONTROL_SCOPE_INTERACTIVE_SELECTOR =
+    'button, [role="button"], [role="switch"], [role="checkbox"], input, select, textarea, a[href]';
+
+  const lockHiddenByControl = new WeakMap();
+
+  function humanizeLockHint(value) {
+    return String(value || "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[_-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function elementHasLockHint(el) {
+    if (!el || el.nodeType !== 1) {
+      return false;
+    }
+    for (const attr of LOCK_ICON_HINT_ATTRS) {
+      const raw = el.getAttribute?.(attr);
+      if (raw && LOCK_ICON_HINT_RE.test(humanizeLockHint(raw))) {
+        return true;
+      }
+    }
+    if (!el.children?.length) {
+      const text = (el.textContent || "").trim();
+      if (text && text.length <= 24) {
+        if (/[\u{1F512}\u{1F510}]/u.test(text)) {
+          return true;
+        }
+        if (LOCK_ICON_HINT_RE.test(humanizeLockHint(text))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function isLockBadgeAscendable(node, scope) {
+    if (!node || node === scope || node.nodeType !== 1) {
+      return false;
+    }
+    if (
+      node.matches?.(
+        'button, [role="button"], [role="switch"], [role="checkbox"], input, select, textarea, a[href], [data-sh-injected]'
+      )
+    ) {
+      return false;
+    }
+    if (node.closest?.(EXTENSION_UI_SELECTOR)) {
+      return false;
+    }
+    if (node.querySelector?.(CONTROL_SCOPE_INTERACTIVE_SELECTOR)) {
+      return false;
+    }
+    if (node.childElementCount !== 1) {
+      return false;
+    }
+    const text = (node.textContent || "").trim();
+    return text.length <= 24;
+  }
+
+  function getReplacedControlScope(el) {
+    if (!el) {
+      return null;
+    }
+    let scope = el;
+    let current = el.parentElement;
+    let depth = 0;
+    while (
+      current &&
+      depth < 3 &&
+      current !== document.body &&
+      current !== document.documentElement
+    ) {
+      const interactives = current.querySelectorAll?.(CONTROL_SCOPE_INTERACTIVE_SELECTOR) || [];
+      if (interactives.length > 1) {
+        break;
+      }
+      let hasOtherReplaced = false;
+      for (const node of current.querySelectorAll?.("[data-sh-replaced]") || []) {
+        if (node !== el) {
+          hasOtherReplaced = true;
+          break;
+        }
+      }
+      if (hasOtherReplaced) {
+        break;
+      }
+      scope = current;
+      current = current.parentElement;
+      depth += 1;
+    }
+    return scope;
+  }
+
+  function collectLockBadgeNodes(scope, controlEl) {
+    const found = new Set();
+    if (!scope || !scope.querySelectorAll) {
+      return found;
+    }
+    for (const node of scope.querySelectorAll("*")) {
+      if (node === controlEl || node.closest?.(EXTENSION_UI_SELECTOR)) {
+        continue;
+      }
+      if (!elementHasLockHint(node)) {
+        continue;
+      }
+      let hideNode = node;
+      const tag = node.tagName?.toLowerCase();
+      if (tag === "use" || tag === "path") {
+        const svg = node.closest?.("svg");
+        if (svg && scope.contains(svg)) {
+          hideNode = svg;
+        }
+      }
+      let current = hideNode;
+      let steps = 0;
+      while (
+        steps < 2 &&
+        current.parentElement &&
+        current.parentElement !== scope &&
+        isLockBadgeAscendable(current.parentElement, scope)
+      ) {
+        current = current.parentElement;
+        steps += 1;
+      }
+      found.add(current);
+    }
+    return found;
+  }
+
+  function applyLockIconSuppression(el) {
+    if (!el || !el.isConnected) {
+      return;
+    }
+    const previous = lockHiddenByControl.get(el) || { hidden: new Set(), pseudo: new Set() };
+    const scope = getReplacedControlScope(el) || el;
+    const nextHidden = new Set();
+    for (const node of collectLockBadgeNodes(scope, el)) {
+      setAttrIfChanged(node, "data-sh-lock-hidden", "true");
+      nextHidden.add(node);
+    }
+    for (const oldNode of previous.hidden) {
+      if (!nextHidden.has(oldNode)) {
+        setAttrIfChanged(oldNode, "data-sh-lock-hidden", null);
+      }
+    }
+
+    const nextPseudo = new Set();
+    for (const candidate of scope === el ? [el] : [el, scope]) {
+      if (elementHasLockHint(candidate)) {
+        setAttrIfChanged(candidate, "data-sh-lock-pseudo-hidden", "true");
+        nextPseudo.add(candidate);
+      }
+    }
+    for (const oldNode of previous.pseudo) {
+      if (!nextPseudo.has(oldNode)) {
+        setAttrIfChanged(oldNode, "data-sh-lock-pseudo-hidden", null);
+      }
+    }
+
+    lockHiddenByControl.set(el, { hidden: nextHidden, pseudo: nextPseudo });
+  }
+
+  function restoreLockIconSuppression(el) {
+    if (!el) {
+      return;
+    }
+    const record = lockHiddenByControl.get(el);
+    if (!record) {
+      return;
+    }
+    for (const node of record.hidden) {
+      setAttrIfChanged(node, "data-sh-lock-hidden", null);
+    }
+    for (const node of record.pseudo) {
+      setAttrIfChanged(node, "data-sh-lock-pseudo-hidden", null);
+    }
+    lockHiddenByControl.delete(el);
+  }
+
   function clearReplacedAttributes(el) {
     if (!el) {
       return;
     }
+    restoreLockIconSuppression(el);
     setAttrIfChanged(el, "data-sh-replaced", null);
     setAttrIfChanged(el, "data-sh-part-id", null);
     setAttrIfChanged(el, "data-sh-active", null);
@@ -1494,6 +1696,7 @@
           continue;
         }
         setAttrIfChanged(el, "data-sh-replaced", ctrl.catalogKey);
+        applyLockIconSuppression(el);
         normalizeNativeButtonAttributes(el, OVERRIDE_DEFS[ctrl.catalogKey]);
 
         const isPopoverAnchor =
@@ -2131,6 +2334,7 @@
             info.kind === "solo" ? "mixer-solo" : "mixer-mute"
           );
           setAttrIfChanged(el, "data-sh-part-id", String(info.partId));
+          applyLockIconSuppression(el);
           normalizeNativeButtonAttributes(el, { label });
 
           const trackType = mixerTrackTypes[String(info.partId)] || "none";
